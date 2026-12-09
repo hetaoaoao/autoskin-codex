@@ -29,6 +29,12 @@ grep -q '"shutdown"' "$REPO_ROOT/app/macos/AutoSkinApp.swift"
 grep -q '<string>CodexSkin</string>' "$APP/Contents/Info.plist"
 grep -q 'Original Codex Skin' "$REPO_ROOT/app/macos/AutoSkinApp.swift"
 grep -q 'runAction("original"' "$REPO_ROOT/app/macos/AutoSkinApp.swift"
+grep -q 'SymbolConfiguration(paletteColors: \[.white\])' "$REPO_ROOT/app/macos/AutoSkinApp.swift"
+grep -q 'image.isTemplate = false' "$REPO_ROOT/app/macos/AutoSkinApp.swift"
+if grep -q 'contentTintColor = session == "active"' "$REPO_ROOT/app/macos/AutoSkinApp.swift"; then
+  echo "AutoSkin status icon still changes tint with the active skin state" >&2
+  exit 1
+fi
 grep -q '^  original)' "$RESOURCES/autoskin-app-command.sh"
 grep -q 'menu.addItem(item("Open Theme Folder", #selector(openThemeFolder)))' "$REPO_ROOT/app/macos/AutoSkinApp.swift"
 grep -q 'runAction("open-themes", title: "Open Theme Folder")' "$REPO_ROOT/app/macos/AutoSkinApp.swift"

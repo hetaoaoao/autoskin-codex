@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Restore pointer interaction on the nested Work-home composer so its editor and send button remain clickable.
+- Keep themed mode-switch icons in the button flow when the native button applies absolute positioning to its pseudo-elements.
+- Stabilize the active Work home hero when the fullscreen layout moves it outside the viewport, preventing repeated layout and composer oscillation.
+- Recover the rendered offscreen Work editor and anchor its native layer inside the updated nested home layout.
+- Preserve a validated local composer marker during layout measurement instead of removing and repainting it on each refresh; avoid redundant root and semantic-marker class writes.
+- Add regression coverage for zero composer/root class mutations during repeated refreshes and stable fullscreen Work geometry under the real stylesheet, including native composer replacement.
+- Update the macOS app to 0.3.28 (renderer 3.5.7).
+- Stop renderer updates from triggering their own MutationObserver; update text only when changed and reuse the decoration layer on reinjection.
+- Serialize macOS launches and reuse a running injector when the menu-bar app and watcher recover simultaneously.
+- Bound the complete one-shot verification process, including stalled discovery and WebSocket teardown; close failed CDP sessions.
+- Recover missing skin state per window without restarting a live injector on layout/visibility verification failures.
+- Update the macOS app to 0.3.27 and add behavioral regression tests for concurrent starts, stalled CDP, idle rendering, and DOM recovery.
+- Prevent the macOS watcher from restarting additional ChatGPT/Codex profiles that do not own AutoSkin's CDP port.
+- Add bounded CDP socket, command, health-check, and startup verification timeouts to prevent stuck restart loops.
+- Accept standalone conversation windows without a history sidebar during health checks, preventing the watcher from restarting the injector and flashing the window.
+- Fix the fullscreen Chiikawa home layout after Codex 1.2026.273 changed the home DOM into separate scroll, hero, and composer branches.
+- Bump the renderer style version so installed runtimes reload the compatibility CSS after a Codex update.
 - Add a native Windows WinForms tray app with the same Themes / Original Skin / Open Folder / Quit menu as macOS.
 - Render the Windows tray menu with Windows 11 spacing, rounded-corner hints, system light/dark colors,
   Segoe UI Variable, modern hover states, separators, arrows, and accent checkmarks.

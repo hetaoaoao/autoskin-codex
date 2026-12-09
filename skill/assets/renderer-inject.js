@@ -9,7 +9,7 @@
   const INJECTION_ID = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const LAYOUT_STORAGE_KEY = "codex-dream-skin.layout";
   const THEME_STORAGE_KEY = "codex-dream-skin.theme";
-  const STYLE_VERSION = "36";
+  const STYLE_VERSION = "37";
   const ADAPTER_VERSION = "semantic-6";
   const LAYOUTS = new Set(["banner", "fullscreen"]);
   // Sidebar "new task" row gets a marker class so the structure CSS can restyle
@@ -196,15 +196,19 @@
     return snapshots[0] ?? { percent: null, resetAt: null };
   };
 
+  const setText = (node, value) => {
+    if (node && node.textContent !== value) node.textContent = value;
+  };
+
   const syncThemeMeta = () => {
     const meta = THEME_META[activeTheme];
     const chrome = document.getElementById(CHROME_ID);
     const brand = chrome?.querySelector(".dream-brand b");
     const edition = chrome?.querySelector(".dream-brand small");
     const signature = chrome?.querySelector(".dream-signature");
-    if (brand) brand.textContent = meta.brand;
-    if (edition) edition.textContent = meta.edition;
-    if (signature) signature.textContent = meta.signature;
+    setText(brand, meta.brand);
+    setText(edition, meta.edition);
+    setText(signature, meta.signature);
     if (!chrome) return;
     // Opt-in stickers (theme.json "stickers"): text goes through textContent
     // only, visibility through marker classes consumed by the structure CSS.
@@ -213,10 +217,10 @@
     chrome.classList.toggle("dream-has-board", Boolean(stickers?.board));
     chrome.classList.toggle("dream-has-corner", Boolean(stickers?.corner));
     const bubbleText = chrome.querySelector(".dream-sticker-bubble > span");
-    if (bubbleText) bubbleText.textContent = stickers?.bubble?.text ?? "";
+    setText(bubbleText, stickers?.bubble?.text ?? "");
     const boardLines = stickers?.board?.lines ?? [];
     chrome.querySelectorAll(".dream-sticker-board > span").forEach((line, index) => {
-      line.textContent = boardLines[index] ?? "";
+      setText(line, boardLines[index] ?? "");
       line.style.display = boardLines[index] ? "" : "none";
     });
   };
@@ -398,7 +402,8 @@
   const syncDecorations = (chrome, surface) => {
     const layer = chrome?.querySelector(".dream-autoskin-decorations");
     if (!layer) return;
-    if (layer.dataset.theme !== activeTheme) {
+    const signature = `${activeTheme}:${JSON.stringify(THEME_DECORATIONS[activeTheme] ?? [])}`;
+    if (layer.dataset.signature !== signature) {
       layer.replaceChildren();
       for (const item of THEME_DECORATIONS[activeTheme] ?? []) {
         const node = document.createElement(item.kind === "image" ? "i" : "span");
@@ -419,6 +424,7 @@
         layer.appendChild(node);
       }
       layer.dataset.theme = activeTheme;
+      layer.dataset.signature = signature;
     }
     layer.querySelectorAll(".dream-autoskin-decoration").forEach((node) => {
       node.hidden = !surface || !(node.dataset.surface === "all" || node.dataset.surface === surface);
@@ -444,7 +450,7 @@
       for (const cls of [...root.classList]) {
         if (cls.startsWith("dream-theme-") && cls !== `dream-theme-${activeTheme}`) root.classList.remove(cls);
       }
-      root.classList.add(`dream-theme-${activeTheme}`);
+      if (!root.classList.contains(`dream-theme-${activeTheme}`)) root.classList.add(`dream-theme-${activeTheme}`);
     }
     const assets = artUrls[activeTheme] || artUrls[DEFAULT_THEME];
     root?.style.setProperty("--dream-home-art", `url("${assets.home}")`);
@@ -470,6 +476,14 @@
       rect.bottom > 0 && rect.top < innerHeight &&
       rect.right > 0 && rect.left < innerWidth;
   };
+  const isRendered = (node) => {
+    if (!node || !node.isConnected || !node.getClientRects().length ||
+        node.closest("[hidden], [aria-hidden='true'], [inert]")) return false;
+    const style = getComputedStyle(node);
+    const rect = node.getBoundingClientRect();
+    return style.display !== "none" && style.visibility !== "hidden" &&
+      Number(style.opacity) !== 0 && rect.width > 1 && rect.height > 1;
+  };
 
   // GUI class names are implementation details and may change on every Codex
   // release. This adapter scores semantic roles, geometry, visibility, and
@@ -481,7 +495,7 @@
     document.querySelectorAll(`.${className}`).forEach((candidate) => {
       if (candidate !== node) candidate.classList.remove(className);
     });
-    node?.classList.add(className);
+    if (node && !node.classList.contains(className)) node.classList.add(className);
     return node;
   };
 
@@ -572,7 +586,14 @@
 
   const resolveHero = (home, suggestions) => {
     if (!home) return markSingleton("dream-hero-source", null);
-    const native = [...home.querySelectorAll('[data-feature="game-source"]')].find(isVisibleInViewport);
+    const nativeCandidates = [...home.querySelectorAll('[data-feature="game-source"]')];
+    // Our fullscreen layout can move the hero outside the viewport after it
+    // is marked. Keep the established hero while its home remains active;
+    // clearing it tears down the layout and makes the hero visible again.
+    const native = nativeCandidates.find(isVisibleInViewport) ?? nativeCandidates.find((node) =>
+      node.classList.contains("dream-hero-source") && node.isConnected &&
+      !node.closest("[hidden], [aria-hidden='true'], [inert]")
+    );
     if (native) {
       adapterState.signals.hero = "native-marker";
       return markSingleton("dream-hero-source", native);
@@ -639,11 +660,26 @@
   // semantically, then choose its nearest rounded visual surface. The marker
   // is ours and is removed whenever the active composer changes.
   const findComposerSurface = (scope = document) => {
-    const legacy = [...scope.querySelectorAll(".composer-surface-chrome")].find(isVisibleInViewport);
+    // The active Work home can lay its editor below the viewport until our
+    // composer marker anchors it. Restrict this fallback to that visible home.
+    const allowOffscreen = scope !== document && isVisibleInViewport(scope);
+    const eligible = (node) => isVisibleInViewport(node) || (allowOffscreen && isRendered(node));
+    const legacy = [...scope.querySelectorAll(".composer-surface-chrome")].find(eligible);
     if (legacy) return legacy;
     const editor = [...scope.querySelectorAll('[role="textbox"][contenteditable="true"], textarea')]
-      .find(isVisibleInViewport);
+      .find(eligible);
     if (!editor) return null;
+    // A previously validated local surface is already the nearest native
+    // composer for this editor. Keep its paint in place while measuring: its
+    // marker also controls ancestor layout via :has(), so temporarily removing
+    // it changes geometry and can restart native transitions on every refresh.
+    const marked = editor.closest('.dream-composer-surface');
+    if (marked && scope.contains(marked) && eligible(marked)) {
+      const rect = marked.getBoundingClientRect();
+      if (rect.width >= Math.min(240, innerWidth * 0.2) && rect.height >= 36 &&
+          rect.height < innerHeight * 0.45 &&
+          rect.width * rect.height < innerWidth * innerHeight * 0.5) return marked;
+    }
     const form = editor.closest("form");
     let node = editor.parentElement;
     let surface = null;
@@ -720,11 +756,11 @@
     return { home: winner?.node ?? null, kind: winner ? (winner.workSignal ? "work" : "chat") : null };
   };
 
-  const refresh = () => {
+  const syncSkin = () => {
     if (window.__CODEX_DREAM_SKIN_DISABLED__) return;
     const root = document.documentElement;
     if (!root) return;
-    root.classList.add("codex-dream-skin");
+    if (!root.classList.contains("codex-dream-skin")) root.classList.add("codex-dream-skin");
     applyLayout(activeLayout, false);
     applyTheme(activeTheme, false);
 
@@ -789,9 +825,9 @@
     for (const candidate of document.querySelectorAll(".dream-home-content")) {
       if (candidate !== homeContent) candidate.classList.remove("dream-home-content");
     }
-    if (workHome) workHome.classList.add("dream-home");
-    if (chatHome) chatHome.classList.add("dream-chat-home");
-    if (homeContent) homeContent.classList.add("dream-home-content");
+    if (workHome && !workHome.classList.contains("dream-home")) workHome.classList.add("dream-home");
+    if (chatHome && !chatHome.classList.contains("dream-chat-home")) chatHome.classList.add("dream-chat-home");
+    if (homeContent && !homeContent.classList.contains("dream-home-content")) homeContent.classList.add("dream-home-content");
     // The native Chat/Work switch sits beside, not inside, role=main. Paint
     // their shared frame so its strip and the home use one aligned canvas.
     const modeToggle = chatHome ? [...shellMain.querySelectorAll('[role="group"]')].find((group) =>
@@ -804,6 +840,8 @@
     markSingleton("dream-work-home-frame", workHome ? shellMain : null);
 
     const composer = findComposerSurface(activeHome || shellMain || document);
+    const anchor = workHome && composer ? composer.closest('[class~="z-20"]') : null;
+    markSingleton("dream-composer-anchor", anchor && workHome.contains(anchor) ? anchor : null);
     const nativeUsageButton = findNativeUsageButton();
     markSingleton("dream-native-usage", nativeUsageButton);
     const resolvedUsage = resolveUsageData(sidePanel);
@@ -846,7 +884,7 @@
     shellMain.style.setProperty("--dream-conversation-inset", `${paneHeader?.getBoundingClientRect().height ?? 0}px`);
     document.getElementById(LEGACY_CONTROLS_ID)?.remove();
     let chrome = document.getElementById(CHROME_ID);
-    if (!chrome || chrome.parentElement !== document.body || chrome.dataset.dreamInjection !== INJECTION_ID) {
+    if (!chrome || chrome.parentElement !== document.body) {
       chrome?.remove();
       chrome = document.createElement("div");
       chrome.id = CHROME_ID;
@@ -915,7 +953,7 @@
     document.querySelectorAll(".dream-composer-surface").forEach((candidate) => {
       if (candidate !== composer) candidate.classList.remove("dream-composer-surface");
     });
-    composer?.classList.add("dream-composer-surface");
+    if (composer && !composer.classList.contains("dream-composer-surface")) composer.classList.add("dream-composer-surface");
     if (composer) {
       const composerBox = composer.getBoundingClientRect();
       chrome.style.setProperty("--dream-composer-top", `${Math.round(composerBox.top - shellBox.top)}px`);
@@ -952,7 +990,7 @@
     });
     document.querySelectorAll(".dream-composer-surface").forEach((node) => node.classList.remove("dream-composer-surface"));
     document.querySelectorAll(".dream-usage-orb, .dream-usage-gauge").forEach((node) => node.remove());
-    for (const marker of ["dream-sidebar", "dream-main-surface", "dream-suggestions", "dream-hero-source",
+    for (const marker of ["dream-sidebar", "dream-main-surface", "dream-suggestions", "dream-hero-source", "dream-composer-anchor",
       "dream-chat-home-frame", "dream-home-mode-toggle", "dream-work-home-frame", ...HOME_PART_MARKERS]) {
       document.querySelectorAll(`.${marker}`).forEach((node) => {
         node.classList.remove(marker);
@@ -985,7 +1023,7 @@
     // the visual content is unchanged. Observing our own pass schedules an
     // endless 180 ms refresh loop and amplifies any layout misclassification.
     observer.disconnect();
-    try { refresh(); }
+    try { syncSkin(); }
     finally {
       if (!window.__CODEX_DREAM_SKIN_DISABLED__) {
         observer.observe(document.documentElement, observationOptions);
@@ -1051,12 +1089,12 @@
     },
     get usagePercent() { return usagePercent; },
     get usageResetAt() { return usageResetAt; },
-    version: "3.5.13"
+    version: "3.5.14"
   };
   ensure();
   return {
     installed: true,
-    version: "3.5.13",
+    version: "3.5.14",
     layout: activeLayout,
     theme: activeTheme,
     themes: [...THEME_ORDER],
